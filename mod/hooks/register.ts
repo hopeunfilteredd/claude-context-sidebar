@@ -15,6 +15,18 @@ async function claudeDir($: any): Promise<string | null> {
   return at > 0 ? String(transcriptPath).slice(0, at) : null
 }
 
+// The account's usage limits (five_hour = the 5-hour session, seven_day = the week), the same figures as
+// Claude Code's Account and Usage panel, written to <claude folder>/context-meter/usage.json for the sidebar.
+async function publishLimits($: any, limits: any) {
+  try {
+    if (!Array.isArray(limits) || !limits.length) return
+    const dir = await claudeDir($)
+    if (!dir) return
+    const out = limits.map((l: any) => ({ kind: l.kind, percentUsed: l.percentUsed, resetsAt: l.resetsAt }))
+    await $.fs.write(`${dir}/context-meter/usage.json`, JSON.stringify({ limits: out, updated: Date.now() }))
+  } catch {}
+}
+
 async function publish($: any, tokens: number, window: number) {
   try {
     const dir = await claudeDir($)
@@ -30,6 +42,7 @@ async function publish($: any, tokens: number, window: number) {
 async function seed($: any) {
   try {
     const u = await $.session.usage()
+    void publishLimits($, u.rateLimits)
     const window: number = u.context.window
     let tokens: number | undefined = u.context.tokens
     if (tokens === undefined) {
@@ -60,6 +73,7 @@ export const register: Register = on => {
 
   on('session.measure', async ($, e, next) => {
     const c = e.context
+    await publishLimits($, e.rateLimits)
     if (c.tokens !== undefined) await publish($, c.tokens, c.window)
     return next(e)
   })

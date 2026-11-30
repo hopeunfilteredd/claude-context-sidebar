@@ -2,7 +2,7 @@
   "name": "claude-context-sidebar",
   "displayName": "Claude Context Sidebar",
   "description": "A list of every Claude Code chat's context window, right inside the Claude Code sidebar. Switch between all chats and just the one you are in, with real chat names and a compaction count.",
-  "version": "0.1.1",
+  "version": "0.1.4",
   "publisher": "hopeunfilteredd",
   "license": "MIT",
   "icon": "icon.png",
@@ -82,6 +82,16 @@
           "type": "number",
           "default": 80,
           "description": "Percent at which a chat turns red and shows the warning."
+        },
+        "contextMeter.popupAtTokens": {
+          "type": "number",
+          "default": 250000,
+          "description": "Show a pop-up once per chat when its context passes this many tokens, reminding you to save the session before the chat gets too heavy. 0 turns the pop-up off."
+        },
+        "contextMeter.popupCommand": {
+          "type": "string",
+          "default": "",
+          "description": "Optional command the pop-up tells you to run and offers to copy, for example a slash command that saves your session. Empty: the pop-up just says the chat is getting full."
         },
         "contextMeter.maxAgeHours": {
           "type": "number",

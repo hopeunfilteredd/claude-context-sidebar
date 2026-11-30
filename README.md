@@ -13,7 +13,7 @@ Each card shows the chat's real title (the same name as its tab), a bar that tur
 
 There are already many good Claude Code usage and context extensions, and most of them put one meter in VS Code's bottom status bar: Claude Context Bar, Headroom, Claude Statusline, Claude Code & Codex Status Bar and others. If one number in the status bar is all you need, use one of those.
 
-This one is for people who keep several chats open. As far as I could find, it is different in three ways: it adds a **list inside the Claude Code sidebar**, with every chat's real title, bar and tokens left; it has a **This chat / All chats switch**; and it **counts how many times each chat has been compacted**. It does not show rate limits or cost.
+This one is for people who keep several chats open. As far as I could find, it is different in three ways: it adds a **list inside the Claude Code sidebar**, with every chat's real title, bar and tokens left; it has a **This chat / All chats switch**; and it **counts how many times each chat has been compacted**. With the companion mod it also shows your 5-hour session and weekly usage limits at the top, the same figures as Claude Code's Account and Usage panel. It does not show cost.
 
 ## Install
 

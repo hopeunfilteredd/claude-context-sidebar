@@ -9,6 +9,7 @@ const path = require('path')
 
 const CLAUDE = path.join(os.homedir(), '.claude')
 const LIVE = path.join(CLAUDE, 'context-meter', 'live')
+const USAGE = path.join(CLAUDE, 'context-meter', 'usage.json')   // written by the companion mod after every reply
 const MAX_CHATS = 12
 const cfg = () => vscode.workspace.getConfiguration('contextMeter')
 const TAIL_BYTES = 800 * 1024         // the end of a chat file holds its latest usage and title
@@ -50,6 +51,7 @@ function readChat(file) {
   return { tokens, title: custom || ai, model }
 }
 
+let lastChats = []
 const compactCache = new Map()   // file -> { pos, count, last }
 function compactions(file) {
   let c = compactCache.get(file) || { pos: 0, count: 0, last: null }
@@ -112,7 +114,8 @@ function readChats() {
         percent: window ? Math.round((c.tokens / window) * 100) : null, compacted: comp.count, lastCompact: comp.last })
     } catch {}
   }
-  return out.sort((a, b) => b.updated - a.updated).slice(0, MAX_CHATS)
+  lastChats = out.sort((a, b) => b.updated - a.updated).slice(0, MAX_CHATS)
+  return lastChats
 }
 
 const activeLabel = () => {
@@ -139,6 +142,29 @@ function card(c, here, big) {
 <div class="meter"><div class="bar"><div style="width:${shown}%"></div></div><b>${p}%</b></div>
 <div class="sub"><span>${k(c.tokens)} of ${c.estimated ? '~' : ''}${k(c.window)} · ${k(Math.max(0, c.window - c.tokens))} left</span>${c.compacted ? `<span class="chip" title="${esc(tip)}">↻ compacted ${c.compacted}×</span>` : ''}</div>
 ${p >= RED() ? '<div class="warn">Getting full. Wrap up before a heavy step.</div>' : ''}</div>`
+}
+
+// The account's usage limits, the same figures as Claude Code's Account and Usage panel. Claude Code only learns them
+// from a reply, so they are as fresh as the latest reply in any chat; a window whose reset time has passed is shown as reset.
+function usageBlock() {
+  let u
+  try { u = JSON.parse(fs.readFileSync(USAGE, 'utf8')) } catch { return '' }
+  const names = { five_hour: 'Session (5hr)', seven_day: 'Weekly (7 day)' }
+  const time = d => d.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })
+  const when = (kind, d) => kind === 'five_hour' && d.toDateString() === new Date().toDateString() ? time(d)
+    : d.toLocaleDateString([], { weekday: 'short', month: 'short', day: 'numeric' }) + ' at ' + time(d)
+  const rows = (u.limits || []).filter(l => names[l.kind]).map(l => {
+    const d = l.resetsAt ? new Date(l.resetsAt) : null
+    const over = d && d.getTime() <= Date.now()
+    const p = over ? 0 : Math.round(l.percentUsed || 0), shown = Math.min(100, Math.max(0, p))
+    const level = p >= RED() ? 'red' : p >= AMBER() ? 'amber' : 'ok'
+    const sub = over ? 'Reset. Updates after your next reply.' : d ? 'Resets ' + (l.kind === 'five_hour' ? 'at ' : '') + when(l.kind, d) : ''
+    return `<div class="row ${level}"><div class="meter"><span class="lim">${names[l.kind]}</span><b>${p}%</b></div>
+<div class="bar"><div style="width:${shown}%"></div></div><div class="sub"><span>${esc(sub)}</span></div></div>`
+  })
+  if (!rows.length) return ''
+  const mins = Math.round((Date.now() - (u.updated || 0)) / 60000)
+  return `<div class="head">Usage</div>${rows.join('')}${mins >= 5 ? `<div class="note">As of your last reply, ${mins >= 60 ? Math.round(mins / 60) + ' h' : mins + ' min'} ago.</div>` : ''}<div class="head">Context</div>`
 }
 
 function html(mode) {
@@ -179,14 +205,39 @@ b{color:var(--c);font-variant-numeric:tabular-nums;font-size:12px;min-width:2.4e
 .ask{margin-top:8px;padding:8px;border-radius:6px;background:color-mix(in srgb,var(--vscode-foreground) 8%,transparent);font-size:11px;line-height:1.4}.ask button{display:block;margin-top:6px;font:inherit;color:var(--vscode-button-foreground);background:var(--vscode-button-background);border:0;border-radius:4px;padding:4px 10px;cursor:pointer}
 .warn{margin-top:5px;color:var(--c);font-size:11px}
 .note,.empty{opacity:.55;font-size:11px;margin-top:6px}
-</style></head><body><div class="seg">${seg('this', 'This chat')}${seg('all', 'All chats')}</div>${body}
+
+.head{font-size:11px;font-weight:600;letter-spacing:.06em;text-transform:uppercase;opacity:.6;margin:4px 0 6px}
+.lim{flex:1;font-weight:500}.row .meter + .bar{margin-top:5px}
+</style></head><body>${usageBlock()}<div class="seg">${seg('this', 'This chat')}${seg('all', 'All chats')}</div>${body}
 <script>const vs=acquireVsCodeApi()</script></body></html>`
+}
+
+// A pop-up, once per chat, when a chat's context passes contextMeter.popupAtTokens tokens (a line you set, so this counts
+// tokens, not percent). It re-arms when the chat falls to 60% of that figure (after a
+// compaction or /clear). Set popupAtTokens to 0 to turn it off.
+const popped = new Set()
+function checkPopup() {
+  const at = cfg().get('popupAtTokens', 250000)
+  if (!(at > 0)) return
+  for (const c of lastChats) {
+    if (c.tokens < at * 0.6) { popped.delete(c.id); continue }
+    if (c.tokens >= at && !popped.has(c.id)) {
+      popped.add(c.id)
+      const cmd = String(cfg().get('popupCommand', '') || '').trim()
+      const copy = cmd ? 'Copy ' + cmd : null
+      vscode.window.showWarningMessage(
+        `"${c.title}" holds ${k(c.tokens)} tokens and is getting full. ` +
+        (cmd ? `Run ${cmd} now so what you discussed is saved, then keep going or start a fresh chat.` : 'Save what matters, then keep going or start a fresh chat.'),
+        ...(copy ? [copy, 'Dismiss'] : ['Dismiss'])
+      ).then(a => { if (copy && a === copy) vscode.env.clipboard.writeText(cmd) })
+    }
+  }
 }
 
 function activate(ctx) {
   const views = new Set()
   let mode = ctx.globalState.get('contextMeter.mode', 'all')
-  const refresh = () => { const h = html(mode); for (const v of views) v.webview.html = h }
+  const refresh = () => { const h = html(mode); for (const v of views) v.webview.html = h; checkPopup() }
   for (const id of ['contextMeter.inSidebar', 'contextMeter.inSessions', 'contextMeter.inSecondary', 'contextMeter.own']) {
     ctx.subscriptions.push(vscode.window.registerWebviewViewProvider(id, {
       resolveWebviewView(view) {
